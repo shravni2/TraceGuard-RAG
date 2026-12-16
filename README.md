@@ -1,80 +1,219 @@
-# TraceGuard-RAG — Windows handoff
+# TraceGuard-RAG
 
-**Consolidated VAE + RAG upgrade:** read [README_CONSOLIDATED.md](README_CONSOLIDATED.md) first. It supersedes the old application workflow and adds evaluation commands; the original retrieval benchmark below remains reproducible.
+**Local-first cybersecurity incident investigation using retrieval-augmented generation, VAE-assisted triage, and cited LLM responses.**
 
-Local browser-based cybersecurity incident investigation and experimental RAG pipeline. No demo records or paid inference API. The real WitFoo historical incident lead dataset is downloaded during setup.
+TraceGuard is an interactive investigation workbench for historical cybersecurity incident records. It combines case- and time-constrained retrieval, a custom generative model for unusual-pattern scoring, and local Qwen inference to help analysts examine evidence without sending investigation context to a cloud inference API.
 
-## Install on S:\Cyber_Rag
+[Live workflow](#application-preview) · [Architecture](#architecture) · [Quickstart](#quickstart) · [Benchmarks](#evaluation)
 
-1. Extract the ZIP contents directly into `S:\Cyber_Rag`.
-2. Install Python 3.11 or 3.12 (64-bit, Python launcher enabled): https://www.python.org/downloads/windows/ . Install Ollama: https://ollama.com/download/windows . Reopen the terminal; start Ollama from the Start menu if needed.
-3. Open PowerShell and run:
+| Real-world data | Integrated benchmark | Generative model | Local inference |
+|:--|:--|:--|:--|
+| **8,367** prepared incident records | **300** paired questions, **60** held-out cases | **32 → 4 → 32** NumPy VAE | **Qwen 2.5 3B** via Ollama |
+
+## Application preview
+
+### Investigation workbench
+
+![TraceGuard investigation dashboard showing case selection, admissible evidence, and calibrated unusual-record scores](docs/screenshots/investigation.png)
+
+Explore historical records with an organization, incident, and observation cutoff. Review unusualness scores and choose a retrieval strategy before asking a question.
+
+### Evidence exploration and VAE generation
+
+| Evidence timeline and ranked records | Generative feature exploration |
+|:--|:--|
+| ![Evidence explorer showing the incident timeline](docs/screenshots/evidence.png) | ![VAE panel showing generated numerical feature profiles](docs/screenshots/vae.png) |
+| Inspect the original evidence and related entities. | Sample the learned latent space without contaminating the evidence index. |
+
+### Evaluation dashboard
+
+![TraceGuard evaluation dashboard showing VAE and retrieval performance](docs/screenshots/evaluation.png)
+
+Compare reconstruction quality, evidence recall, ranking, abstention, and scope violations on held-out data.
+
+## Engineering highlights
+
+- **Implemented a VAE from scratch:** NumPy encoder, reparameterization, decoder, gradient calculations, and Adam optimization.
+- **Built a constrained retrieval pipeline:** lexical search, BGE sentence embeddings, reciprocal rank fusion, evidence scope filtering, and optional anomaly reranking.
+- **Separated model evidence from generated content:** synthetic profiles never enter the search index; source IDs and literal quotations are checked before displaying cited answers.
+- **Ran paired comparative experiments:** held-out incident cases, strong baseline methods, and case-level bootstrap confidence intervals.
+
+## Features
+
+- **Case- and time-constrained retrieval:** scope evidence to an organization, incident, and recorded observation cutoff.
+- **Multiple retrieval strategies:** BM25, BGE semantic embeddings, hybrid rank fusion, and optional VAE-assisted ranking.
+- **Reconstruction-based triage:** review unusual records using calibrated VAE reconstruction errors.
+- **Generative feature profiles:** sample the VAE latent distribution and visualize synthetic numerical profiles without adding them to the evidence corpus.
+- **Local cited answers:** generate responses with Qwen through Ollama, validate literal quotations and record IDs, and abstain when required evidence is absent.
+- **Interactive investigations:** inspect evidence timelines, entity relationships, retrieval rankings, and evaluation metrics; export investigations as JSON or Markdown.
+- **Reproducible evaluation:** compare model reconstruction, generated feature distributions, paired retrieval performance, and citation quality.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    D["WitFoo Precinct6<br/>Historical incident records"] --> P["Prepare structured records"]
+    P --> F["Organization / case / time filter"]
+    P --> V["32-feature VAE<br/>Train on case-disjoint records"]
+    F --> R["BM25 / hybrid relevance ranking"]
+    V --> N["Reconstruction-error scoring"]
+    F --> N
+    R --> M["Optional rank fusion<br/>85% relevance + 15% novelty"]
+    N --> M
+    M --> Q["Local Qwen + citation validation"]
+    Q --> U["Streamlit investigation workbench"]
+    V --> G["Synthetic numerical profiles"]
+    G --> U
+```
+
+The VAE is trained separately on structured features. At investigation time, its reconstruction-error rank can influence the ordering of **already admissible** records. Relevance-only retrieval is also available and remains the default because it is the strongest factual-retrieval baseline on the evaluated questions.
+
+The synthetic profiles shown in the UI are continuous decoder outputs, not verified security events. They are never indexed or sent to Qwen as factual evidence.
+
+## Technology stack
+
+| Component | Technology |
+|---|---|
+| Application | Python, Streamlit, Plotly |
+| Sparse retrieval | BM25 |
+| Semantic retrieval | BGE-small-en-v1.5, sentence-transformers |
+| Generative anomaly model | Custom NumPy variational autoencoder (4-D latent space) |
+| Language model | Qwen2.5 3B Instruct via Ollama |
+| Data processing | pandas, NumPy, scikit-learn, PyArrow |
+| Dataset | [WitFoo Precinct6 Cybersecurity](https://huggingface.co/datasets/witfoo/precinct6-cybersecurity) |
+
+## Quickstart
+
+### Prerequisites
+
+- Python 3.11 or 3.12, 64-bit
+- [Ollama](https://ollama.com/download) for local answer generation
+- Internet access for the initial dataset and model downloads
+- Sufficient disk space and RAM for the selected dataset and local model
+
+No paid inference API or API key is required. Ollama is optional when using evidence-only retrieval.
+
+### Windows
+
+Clone or download this repository, then run the following commands from its root in PowerShell:
 
 ```powershell
-Set-Location S:\Cyber_Rag
 .\setup.bat
+.\train_vae.bat
 .\start.bat
 ```
 
-Open http://127.0.0.1:8501. Setup creates a venv, installs dependencies, downloads actual data, samples up to 1,200 whole cases, builds local BGE embeddings, and pulls Qwen2.5 3B. Initial setup requires internet; queries use no external inference API. Allow roughly 10 GB free disk and preferably 16 GB RAM. Ollama model storage defaults to its own directory; set the Windows user environment variable `OLLAMA_MODELS` before starting Ollama if you want models on S:. The 3B model has a separate research license; check license before redistribution. For an Apache-2.0 alternative with sufficient memory, use `ollama pull qwen2.5:7b-instruct`.
+Open **http://127.0.0.1:8501** if the browser does not open automatically.
 
-## Manual setup / troubleshooting
+The setup script creates a virtual environment, installs dependencies, prepares real incident records, builds the local embedding index, and pulls the default Ollama model when Ollama is available. The VAE training script produces a local checkpoint. Subsequent launches require only `start.bat` unless the corpus or checkpoint changes.
 
-```powershell
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m scripts.prepare --cases 1200
+### Application workflow
+
+1. Select an organization, incident, and observation cutoff.
+2. Review reconstruction-error scores to identify records for further investigation.
+3. Select an evidence-ranking method and enter a natural-language question.
+4. Inspect retrieved evidence, cited observations, and the investigation timeline.
+5. Export the investigation or open **Evaluation** to inspect benchmark results.
+
+Use the **Evidence only (no LLM)** option if the local language model is unavailable.
+
+### Manual commands
+
+After creating and activating a Python virtual environment, the same pipeline can be run directly:
+
+```bash
+python -m pip install -r requirements.txt
+python -m scripts.prepare --cases 1200
+python -m scripts.train_vae --epochs 25
 ollama pull qwen2.5:3b-instruct
-.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1
+python -m streamlit run app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
-Use `py -3.12` if needed. If Ollama is unreachable, start it, then verify with `ollama list`. If embedding is too slow use `--cases 300`; `--skip-embeddings` enables BM25-only mode (disable semantic retrieval in UI). Rerun prepare without that flag for dense indexing. Setup reuses a matching corpus unless forced. Rebuilding changes research results; regenerate benchmark. If automatic download fails, manually download https://huggingface.co/datasets/witfoo/precinct6-cybersecurity/resolve/main/signals/incident_signals.parquet to `data\raw\incident_signals.parquet`, then run:
+Start the Ollama service before generating answers. To prepare a smaller corpus, lower `--cases`. For BM25-only retrieval, use `--skip-embeddings` during preparation and disable semantic retrieval in the sidebar. The Windows batch workflow is the primary setup path.
+
+## Evaluation
+
+The evaluation uses historical records held out by incident case. The integrated benchmark contains **60 held-out cases**, **300 paired questions**, five evidence conditions and four retrieval methods, evaluated at top five evidence records.
+
+| Retrieval method | Evidence recall@5 | MRR | Case/time violations |
+|---|---:|---:|---:|
+| Case/time-filtered BM25 | **100.00%** | **1.0000** | 0% |
+| BM25 + VAE | **100.00%** | **1.0000** | 0% |
+| TraceGuard hybrid | 97.33% | 0.8859 | 0% |
+| TraceGuard hybrid + VAE | 98.00% | 0.9089 | 0% |
+
+The VAE reranker produced a modest improvement in hybrid retrieval point estimates, but the paired bootstrap intervals include zero. Metadata-filtered BM25 remained the strongest factual-retrieval method, and VAE-defined flag exposure did not increase.
+
+The VAE also underwent a held-out reconstruction comparison:
+
+| Reconstruction method | Test MSE (lower is better) |
+|---|---:|
+| Feature-mean baseline | 0.017027 |
+| PCA, 4 dimensions | **0.001045** |
+| VAE, 4 dimensions | 0.009199 |
+
+The VAE improved on the feature mean but did not outperform PCA. Its generated profiles showed mixed distribution quality. A small Qwen pilot showed higher citation scores with VAE reranking but zero strict literal field coverage for both methods. These are reproducible experimental measurements, not attack-detection accuracy or verified semantic answer accuracy.
+
+### Run the evaluation
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.prepare --local-file data\raw\incident_signals.parquet --cases 1200
+.\evaluate_integrated.bat
 ```
 
-Source revision and hashes are saved in `data/processed/manifest.json`. Use `--revision SHA` to reproduce that snapshot; manual file mode only verifies file hash, not upstream revision. No data or model weights bundled.
-
-## Application
-
-Select organization, case, UTC cutoff, and natural-language question. Choose TraceGuard and a local model, or evidence-only mode. View admissible timeline, record/entity graph, retrieved records and citations. Export evidence CSV and investigation JSON. The app binds to localhost only. Research results appear after running experiments. Baseline retrieval may show excluded records for comparison; application generation receives only admissible records. Citation quote checks verify literal text, not semantic entailment. Human review is necessary. The entity graph is reconstructed from record fields, not the separately published full graph archive.
-
-## Research
+To include the paired local Qwen generation pilot:
 
 ```powershell
-.\research.bat
+.\evaluate_answers.bat
 ```
 
-Or run individually:
+See [evaluation methodology, results, commands, and limitations](docs/EVALUATION.md) for details. Evaluation artifacts are generated locally under `results/`.
 
-```powershell
-.\.venv\Scripts\python.exe -m scripts.benchmark --cases 60
-.\.venv\Scripts\python.exe -m scripts.evaluate --split dev
-.\.venv\Scripts\python.exe -m scripts.evaluate --split test
-.\.venv\Scripts\python.exe -m scripts.analyze
+## Repository structure
+
+```text
+app.py                      Streamlit investigation application
+traceguard/
+  config.py                 Paths and model configuration
+  data.py                   Record processing and text representation
+  retrieval.py              Sparse, dense, and hybrid search
+  vae.py                    Feature encoding, VAE, and generation
+  integrated.py             VAE-assisted ranking
+  generation.py             Local LLM interface and citation checks
+  gate.py                   Evidence-coverage checks
+  slots.py                  Exact-field extraction for evaluation
+scripts/
+  prepare.py                Dataset preparation and indexing
+  train_vae.py              VAE training and calibration
+  benchmark.py              Paired benchmark construction
+  evaluate.py               Original retrieval evaluation
+  evaluate_integrated.py    VAE and integrated evaluation
+docs/
+  EVALUATION.md             Experimental protocol and results
+  screenshots/              Application screenshots (capture locally)
+tests/                      Automated utility and corpus checks
 ```
 
-Up to 60 case-disjoint questions with five paired conditions each: clean, cross-case, future, missing, compound. Actual dataset records only, with controlled candidate selection/removal. Cases with shared membership are excluded from benchmark selection. Questions request two recorded fields. Manually audit benchmark before using in a paper. Baselines: BM25, dense, hybrid, metadata-filtered BM25, temporal hybrid, provenance, TraceGuard. Metadata is a strong structured retrieval baseline, not a SQL implementation. Deterministic slot accuracy is NOT LLM answer accuracy. Do not tune on held-out test. `--split dev` results use a separate prefix. Optional local generation experiment (20 questions x 2 methods at most 40 calls):
+After setup, `data/`, `.cache/`, and `results/` contain generated local artifacts. These are deliberately excluded from version control.
 
-```powershell
-.\.venv\Scripts\python.exe -m scripts.evaluate --generate --methods hybrid traceguard --limit 20 --model qwen2.5:3b-instruct
-```
+## Scope and limitations
 
-Remove limit for complete test. This may be slow on CPU. Generation outputs have a separate prefix. Evaluate actual responses manually for answer correctness, unsupported claims and abstention; citation metrics alone do not establish correctness. Save `pip freeze` and `ollama list` with experiments. Outputs: benchmark.jsonl, details.csv, summary.csv, paired_ci.csv and manifests under results/. No results fabricated.
+- The application is designed for **retrospective incident review**, not real-time threat detection. Case membership is retrospective, and observation time is not necessarily the original device event time.
+- VAE flags indicate unusual model-relative patterns, not confirmed malicious activity. The evaluation does not use independent attack ground truth.
+- Literal citation validation is not semantic entailment verification. Generated answers require analyst review.
+- Exact-timestamp field questions favor lexical retrieval. Broader analyst-written tasks and chronological evaluation remain useful directions for further work.
+- The app binds to localhost by default. Authentication, tenant isolation, and production deployment controls are outside its current scope.
 
-## Research limitations
+## Screenshot reproduction
 
-Historical incident leads only, not continuous traffic. Timestamp is recorded lead observation/correlation time, not necessarily device time. Case associations are retrospective and may not have been known at cutoff: this is retrospective replay with privileged metadata. Labels are automated and not verified attacks. Reports and verdict fields excluded from retrieval. Strict filters eliminate invalid records by construction, not a novelty alone. Focus on whether entity reranking preserves retrieval coverage versus strong metadata baseline. The gate only checks explicit entity/time anchors; quotes do not prove entailment. Field questions are narrow; no universal forensic QA claim. Public internet deployment is not configured; add authentication, privacy review, and hosted inference before exposing externally. Never expose Ollama directly. Original RAG retrieval requires no training; the integrated VAE uses the separately saved checkpoint.
+The application's screenshots can be refreshed from a running local installation. See [screenshot capture](docs/SCREENSHOTS.md). Inspect the images for sensitive information before publishing them.
 
-## Tests and takeover
+## Dataset and model attribution
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-```
+The dataset and pretrained models are obtained from their respective upstream sources during setup. Dataset files, model weights, embeddings, and private investigation records are not distributed with this repository. Review the applicable upstream licenses and usage terms before redistribution or production use.
 
-Three utility tests passed in authoring environment. Real-corpus integration test skipped because no dataset/network access; Windows scripts, model inference and UI not end-to-end tested. See research/TAKEOVER.md and paper/main.tex. The paper is a scaffold, not a completed manuscript. Verify related work and fill measured results only.
+- [WitFoo Precinct6 cybersecurity dataset](https://huggingface.co/datasets/witfoo/precinct6-cybersecurity)
+- [BAAI BGE-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5)
+- [Qwen2.5-3B-Instruct](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct)
+- [Ollama](https://ollama.com/)
 
-Dataset: https://huggingface.co/datasets/witfoo/precinct6-cybersecurity (Apache-2.0; upstream notices apply). Model licenses separate.
+Project-specific licensing is not established by the upstream licenses; refer to the repository license, if provided.
